@@ -1,0 +1,112 @@
+// node --test tests/v05_first_use.mjs   What a person meets on a first run, offline: the command that installs the kit,
+// Windows command-line tools (.cmd), the service on a real host, and the ways into someone else's account.
+import {test, after} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+
+const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tmp = (n) => fs.mkdtempSync(path.join(os.tmpdir(), `caidev v05 ${n} 한글 `));
+const {startServer} = await import('../templates/service/server.mjs');
+const {newService} = await import('../lib/scaffold.mjs');
+const {planDeploy} = await import('../lib/deploy.mjs');
+
+test('every command we print or write down fetches our GitHub repository, also with npm 12 (never an npm name nobody owns)', () => {
+  const files = ['README.md', 'README.ko.md', 'docs/index.html', 'skill/SKILL.md', ...fs.readdirSync(path.join(KIT, 'skill', 'references')).map((f) => 'skill/references/' + f)];
+  const shown = files.map((f) => [f, fs.readFileSync(path.join(KIT, f), 'utf8')]);
+  for (const args of [['help'], ['doctor'], ['providers']]) shown.push([args[0], spawnSync(process.execPath, [path.join(KIT, 'bin', 'cli.mjs'), ...args], {encoding: 'utf8', env: {...process.env, NO_COLOR: '1', CONNECT_AI_CMD: ''}}).stdout]);
+  for (const [f, t] of shown) {
+    assert.ok(!/npx (-y |--yes )?connect-ai-developer/.test(t), f + ' runs an npm name that is not ours');
+    assert.ok(!/npx github:/.test(t), f + ': npm 12 refuses npx github: without --allow-git=root');
+  }
+});
+
+test('Windows: npm, vercel and gcloud are .cmd files, so they go through cmd.exe with every value quoted', async () => {
+  const {winCommand} = await import('../lib/win.mjs');
+  const bin = path.join(tmp('win'), 'Program Files'); fs.mkdirSync(bin, {recursive: true});
+  for (const f of ['npm.cmd', 'gcloud.cmd', 'gh.exe']) fs.writeFileSync(path.join(bin, f), '');
+  const o = {platform: 'win32', env: {PATH: bin}};
+  assert.equal(winCommand('npm', ['ci', '--ignore-scripts'], o), `"${path.join(bin, 'npm.cmd')}" ci --ignore-scripts`);
+  assert.equal(winCommand('gcloud', ['--update-env-vars', 'APP_NAME=R&D 가게', 'C:\\my dir\\'], o), `"${path.join(bin, 'gcloud.cmd')}" --update-env-vars "APP_NAME=R&D 가게" "C:\\my dir\\\\"`);
+  assert.throws(() => winCommand('gcloud', ['a" & calc & "'], o), /cannot/);
+  assert.throws(() => winCommand('gcloud', ['%PATH%'], o), /cannot/);
+  assert.equal(winCommand('gh', ['a b'], o), null); // a real program: no shell
+  assert.equal(winCommand('nothere', [], o), null);
+  assert.equal(winCommand('npm', ['ci'], {platform: 'linux', env: {PATH: bin}}), null);
+});
+
+// a browser that keeps cookies
+const running = [];
+after(() => Promise.all(running.map((s) => s.close())));
+async function service(env = {}, opts = {}) {
+  const dir = tmp('svc');
+  const s = await startServer({dir: path.join(KIT, 'templates', 'service'), dataDir: dir, env: {PAYMENTS: 'mock', MOCK_WEBHOOK_SECRET: 'x', ...env}, port: 0, log: () => {}, ...opts});
+  running.push(s);
+  const port = s.server.address().port;
+  const person = () => {
+    const jar = {};
+    const go = (method, p, {body, type = 'application/x-www-form-urlencoded', cookie = ''} = {}) => new Promise((ok, bad) => {
+      const r = http.request({host: '127.0.0.1', port, method, path: p, headers: {cookie: [...Object.entries(jar).map(([k, v]) => `${k}=${v}`), cookie].filter(Boolean).join('; '), ...(body ? {'content-type': type, 'content-length': Buffer.byteLength(body)} : {})}}, (res) => {
+        const c = []; res.on('data', (d) => c.push(d)); res.on('end', () => { for (const x of res.headers['set-cookie'] || []) { const m = /^([^=]+)=([^;]*)/.exec(x); jar[m[1]] = m[2]; } ok({status: res.statusCode, loc: decodeURIComponent(res.headers.location || ''), text: Buffer.concat(c).toString()}); });
+      });
+      r.on('error', bad); r.end(body);
+    });
+    const form = async (p, f) => { const pre = /name="pre" value="(\w+)"/.exec((await go('GET', p)).text)[1]; return go('POST', p, {body: new URLSearchParams({pre, ...f}).toString()}); };
+    const csrf = async () => /name="csrf" value="(\w+)"/.exec((await go('GET', '/dashboard')).text)[1];
+    return {go, form, csrf};
+  };
+  return {...s, person};
+}
+const PW = {password: 'long-enough-1'};
+const upload = (csrf, name, bytes) => ({type: 'multipart/form-data; boundary=x', body: Buffer.concat([Buffer.from(`--x\r\nContent-Disposition: form-data; name="csrf"\r\n\r\n${csrf}\r\n--x\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\n\r\n`), bytes, Buffer.from('\r\n--x--\r\n')])});
+
+test('a cookie another app on this computer left behind does not break the service', async () => {
+  const s = await service();
+  assert.equal((await s.person().go('GET', '/', {cookie: 'other=100%'})).status, 200);
+});
+
+test('a photo over the limit gets the "too big" page, not a dropped connection; a long emoji name still downloads', async () => {
+  const s = await service(); const a = s.person();
+  await a.form('/signup', {email: 'a@example.com', ...PW}); const csrf = await a.csrf();
+  const big = await a.go('POST', '/files', upload(csrf, 'big.txt', Buffer.alloc(9 * 1024 * 1024, 97)));
+  assert.equal(big.status, 413); assert.match(big.text, /너무 커요/);
+  await a.go('POST', '/files', upload(csrf, 'a' + '😀'.repeat(80) + '.txt', Buffer.from('hi')));
+  const id = /\/files\/(f_[\w-]+)/.exec((await a.go('GET', '/dashboard')).text)[1];
+  assert.equal((await a.go('GET', '/files/' + id)).status, 200);
+});
+
+test('five wrong passwords stop that account for a minute, not everyone behind the same proxy', async () => {
+  const s = await service(); const good = s.person(), bad = s.person();
+  await good.form('/signup', {email: 'good@example.com', ...PW});
+  await good.form('/signup', {email: 'other@example.com', ...PW});
+  for (let i = 0; i < 5; i++) await bad.form('/login', {email: 'good@example.com', password: 'wrong'});
+  assert.match((await bad.form('/login', {email: 'GOOD@example.com ', ...PW})).loc, /잠시 뒤에/);
+  assert.equal((await s.person().form('/login', {email: 'other@example.com', ...PW})).loc, '/dashboard');
+});
+
+test('deployed: nobody can sign up as the admin address, and the pay button stays on the site', async () => {
+  const live = {K_SERVICE: 'shop', HOST: '127.0.0.1', ADMIN_EMAILS: 'boss@example.com'};
+  const s = await service(live); const x = s.person();
+  assert.match((await x.form('/signup', {email: 'Boss@Example.com', ...PW})).loc, /^\/signup\?e=/);
+  assert.equal((await s.store.find('users', 'email', 'boss@example.com')).length, 0);
+  await x.form('/signup', {email: 'buyer@example.com', ...PW}); const csrf = await x.csrf();
+  const r = await x.go('POST', '/checkout', {body: new URLSearchParams({csrf, plan: 'pro', provider: 'mock'}).toString()});
+  assert.match(r.loc, /^\/mock-pay\/ord_/); // was http://127.0.0.1:8080/..., the buyer's own computer
+  const local = await service({ADMIN_EMAILS: 'boss@example.com'}); // on your own computer it still works
+  assert.equal((await local.person().form('/signup', {email: 'boss@example.com', ...PW})).loc, '/dashboard');
+});
+
+test('deploy cloudrun sends every setting the service refuses to start without', () => {
+  const d = path.join(tmp('run'), 'shop'); newService(d, {payments: ['mock', 'polar', 'portone']});
+  const f = path.join(d, '.env');
+  fs.appendFileSync(f, '\nPOLAR_PRODUCT_ID=prod_1\nPOLAR_PRODUCT_ID_PRO=prod_2\nPORTONE_STORE_ID=store-1\nPORTONE_TEST=1\nPUBLIC_URL=https://shop.example.com\nADMIN_EMAILS=boss@example.com\n');
+  const p = planDeploy(d, 'cloudrun', {prod: true});
+  const c = p.commands[0], sent = c[c.indexOf('--update-env-vars') + 1].split(',').map((x) => x.split('=')[0]);
+  for (const k of ['POLAR_PRODUCT_ID', 'POLAR_PRODUCT_ID_PRO', 'PORTONE_STORE_ID', 'PORTONE_TEST', 'PUBLIC_URL']) assert.ok(sent.includes(k), k);
+  assert.ok(!sent.some((k) => /SECRET|TOKEN|ADMIN/.test(k)));
+  assert.ok(p.lines.some((l) => /ADMIN_EMAILS/.test(l)));
+});
