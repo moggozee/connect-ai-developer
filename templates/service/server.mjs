@@ -246,7 +246,9 @@ export async function startServer({dir = HERE, dataDir = dir, env = {...process.
             throw new Error('이 이메일로는 여기서 가입할 수 없어요');
           }
           if (p === '/signup') await auth.signUp(form.email, form.password);
-          const s = await auth.logIn(form.email, form.password, req.socket.remoteAddress);
+          // on Cloud Run the connection comes from Google; the caller is the last address Google adds (the ones before it can be made up)
+          const ip = (env.K_SERVICE && String(req.headers['x-forwarded-for'] || '').split(',').pop().trim()) || req.socket.remoteAddress;
+          const s = await auth.logIn(form.email, form.password, ip);
           return redirect(res, next, {'Set-Cookie': s.cookie});
         } catch (e) { return redirect(res, `${p}?e=${encodeURIComponent(e.message)}`); }
       }

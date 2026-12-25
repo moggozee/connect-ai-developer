@@ -117,6 +117,33 @@ test('a server other people can reach is guarded like Cloud Run: the admin addre
   assert.match((await s.person().form('/signup', {email: 'boss@example.com', ...PW}, {'x-forwarded-for': '203.0.113.9'})).loc, /^\/signup\?e=/);
 });
 
+test('one address trying passwords across many accounts is stopped, and on Cloud Run nobody else is', async () => {
+  const s = await service({K_SERVICE: 'shop', HOST: '127.0.0.1'});
+  await s.person().form('/signup', {email: 'good@example.com', ...PW});
+  const from = (ip) => ({'x-forwarded-for': '10.9.9.9, ' + ip}); // Google adds the real address last; what is before it can be made up
+  const tryOne = async (i) => /잠시 뒤에/.test((await s.person().form('/login', {email: `u${i}@example.com`, password: 'password123'}, from('203.0.113.9'))).loc);
+  const stopped = []; for (let i = 0; i < 60; i++) stopped.push(await tryOne(i));
+  assert.deepEqual([stopped.indexOf(true), stopped.filter(Boolean).length], [50, 10]);
+  assert.match((await s.person().form('/login', {email: 'good@example.com', ...PW}, from('203.0.113.9'))).loc, /잠시 뒤에/);
+  assert.equal((await s.person().form('/login', {email: 'good@example.com', ...PW}, from('198.51.100.7'))).loc, '/dashboard');
+});
+
+test('the limit per address counts wrong passwords only, and opens again after a minute', async () => {
+  const {makeAuth} = await import('../templates/service/lib/auth.mjs');
+  const users = [], now = Date.now; let t = now();
+  const auth = makeAuth({find: async (_, k, v) => users.filter((u) => u[k] === v), put: async (n, id, o) => { if (n === 'users') users.push(o); }});
+  await auth.signUp('a@example.com', PW.password);
+  Date.now = () => t;
+  try {
+    for (let i = 0; i < 49; i++) await assert.rejects(auth.logIn(`u${i}@example.com`, 'x', '1.1.1.1'), /맞지 않아요/);
+    for (let i = 0; i < 3; i++) await auth.logIn('a@example.com', PW.password, '1.1.1.1');
+    await assert.rejects(auth.logIn('b@example.com', 'x', '1.1.1.1'), /맞지 않아요/);
+    await assert.rejects(auth.logIn('a@example.com', PW.password, '1.1.1.1'), /잠시 뒤에/);
+    t += 61000;
+    await auth.logIn('a@example.com', PW.password, '1.1.1.1');
+  } finally { Date.now = now; }
+});
+
 test('deploy cloudrun sends every setting the service refuses to start without', () => {
   const d = path.join(tmp('run'), 'shop'); newService(d, {payments: ['mock', 'polar', 'portone']});
   const f = path.join(d, '.env');
