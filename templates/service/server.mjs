@@ -41,6 +41,8 @@ export async function startServer({dir = HERE, dataDir = dir, env = {...process.
   // Deployed (Cloud Run, a https PUBLIC_URL) or with STRICT_KEYS=1, a missing key stops the server instead.
   guardTestMode(env, wanted);
   const strict = !!env.K_SERVICE || env.STRICT_KEYS === '1' || String(env.PUBLIC_URL || '').startsWith('https://');
+  // can anyone but the person at this computer reach it? Then signing up must not make an admin (it does not prove who owns an address)
+  const onlyHere = !strict && env.NODE_ENV !== 'production' && ['127.0.0.1', 'localhost', '::1'].includes(host) && /^$|^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/.test(env.PUBLIC_URL || '');
   const providers = [], waiting = [];
   for (const p of wanted) { provider(p); const miss = missingEnv(p, env); if (!miss.length) providers.push(p); else if (p === 'mock' && !strict) { env.MOCK_WEBHOOK_SECRET = crypto.randomBytes(24).toString('base64url'); providers.push(p); } else waiting.push({id: p, missing: miss}); }
   if (waiting.length && strict) throw new Error(waiting.map((w) => `${w.id} needs ${w.missing.join(', ')} in .env (test keys)`).join('; '));
@@ -239,8 +241,7 @@ export async function startServer({dir = HERE, dataDir = dir, env = {...process.
         const next = safeNext(url.searchParams.get('next')) ? url.searchParams.get('next') : '/dashboard';
         if (!form.pre || form.pre !== cookies(req).pre) return redirect(res, `${p}?e=${encodeURIComponent('페이지를 새로 고친 뒤 다시 해 주세요')}`);
         try {
-          if (p === '/signup' && strict && admins.includes(String(form.email || '').trim().toLowerCase())) {
-            // sign-up does not prove who owns an address, so on a public server nobody takes the admin's one this way
+          if (p === '/signup' && !(onlyHere && !req.headers['x-forwarded-for']) && admins.includes(String(form.email || '').trim().toLowerCase())) {
             log('[signup] refused: this address is in ADMIN_EMAILS. The owner signs up first and adds the address after, or uses a social login.');
             throw new Error('이 이메일로는 여기서 가입할 수 없어요');
           }

@@ -49,13 +49,13 @@ async function service(env = {}, opts = {}) {
   const port = s.server.address().port;
   const person = () => {
     const jar = {};
-    const go = (method, p, {body, type = 'application/x-www-form-urlencoded', cookie = ''} = {}) => new Promise((ok, bad) => {
-      const r = http.request({host: '127.0.0.1', port, method, path: p, headers: {cookie: [...Object.entries(jar).map(([k, v]) => `${k}=${v}`), cookie].filter(Boolean).join('; '), ...(body ? {'content-type': type, 'content-length': Buffer.byteLength(body)} : {})}}, (res) => {
+    const go = (method, p, {body, type = 'application/x-www-form-urlencoded', cookie = '', headers = {}} = {}) => new Promise((ok, bad) => {
+      const r = http.request({host: '127.0.0.1', port, method, path: p, headers: {cookie: [...Object.entries(jar).map(([k, v]) => `${k}=${v}`), cookie].filter(Boolean).join('; '), ...(body ? {'content-type': type, 'content-length': Buffer.byteLength(body)} : {}), ...headers}}, (res) => {
         const c = []; res.on('data', (d) => c.push(d)); res.on('end', () => { for (const x of res.headers['set-cookie'] || []) { const m = /^([^=]+)=([^;]*)/.exec(x); jar[m[1]] = m[2]; } ok({status: res.statusCode, loc: decodeURIComponent(res.headers.location || ''), text: Buffer.concat(c).toString()}); });
       });
       r.on('error', bad); r.end(body);
     });
-    const form = async (p, f) => { const pre = /name="pre" value="(\w+)"/.exec((await go('GET', p)).text)[1]; return go('POST', p, {body: new URLSearchParams({pre, ...f}).toString()}); };
+    const form = async (p, f, headers) => { const pre = /name="pre" value="(\w+)"/.exec((await go('GET', p)).text)[1]; return go('POST', p, {body: new URLSearchParams({pre, ...f}).toString(), headers}); };
     const csrf = async () => /name="csrf" value="(\w+)"/.exec((await go('GET', '/dashboard')).text)[1];
     return {go, form, csrf};
   };
@@ -101,6 +101,20 @@ test('deployed: nobody can sign up as the admin address, and the pay button stay
   assert.match(r.loc, /^\/mock-pay\/ord_/); // was http://127.0.0.1:8080/..., the buyer's own computer
   const local = await service({ADMIN_EMAILS: 'boss@example.com'}); // on your own computer it still works
   assert.equal((await local.person().form('/signup', {email: 'boss@example.com', ...PW})).loc, '/dashboard');
+});
+
+test('a server other people can reach is guarded like Cloud Run: the admin address cannot be taken by signing up', async () => {
+  const admin = {ADMIN_EMAILS: 'boss@example.com'};
+  // our Dockerfile on any other host, before PUBLIC_URL is set (or with a plain http one)
+  for (const env of [{HOST: '0.0.0.0', NODE_ENV: 'production'}, {HOST: '0.0.0.0', NODE_ENV: 'production', PUBLIC_URL: 'http://shop.example.com'}, {HOST: '0.0.0.0'}, {NODE_ENV: 'production'}, {PUBLIC_URL: 'http://shop.example.com'}]) {
+    const s = await service({...admin, ...env}); const x = s.person();
+    assert.match((await x.form('/signup', {email: 'boss@example.com', ...PW})).loc, /^\/signup\?e=/, JSON.stringify(env));
+    assert.equal((await x.go('GET', '/admin')).status, 404);
+  }
+  const mine = await service({...admin, PUBLIC_URL: 'http://localhost:3000'});
+  assert.equal((await mine.person().form('/signup', {email: 'boss@example.com', ...PW})).loc, '/dashboard');
+  const s = await service(admin); // this computer only, but opened to the internet through a tunnel or nginx
+  assert.match((await s.person().form('/signup', {email: 'boss@example.com', ...PW}, {'x-forwarded-for': '203.0.113.9'})).loc, /^\/signup\?e=/);
 });
 
 test('deploy cloudrun sends every setting the service refuses to start without', () => {
