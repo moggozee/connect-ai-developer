@@ -13,7 +13,7 @@
 npx --allow-git=root github:wonseokjung/connect-ai-developer install-skill
 ```
 
-Paste that line into your agent's chat (Claude Code, Codex, Antigravity, Cursor) and ask it to install. Then open a new chat and say: "Make me a small paid service with Toss test payments." Node.js 20 or newer is all you need. The starter needs no npm packages; pick a cloud database or file store and it adds only that library, at an exact version.
+Paste that line into your agent's chat (Claude Code, Codex, Antigravity, Cursor) and ask it to install. Then open a new chat and say: "Make me a small paid service with Toss test payments." You need Node.js 20 or newer and [Git](https://git-scm.com). The starter needs no npm packages; pick a cloud database or file store and it adds only that library, at an exact version.
 
 <p align="center"><img src="docs/shots/service.jpg" width="100%" alt="The pricing page and the account page of a service it made"></p>
 <p align="center"><sub>A service made by the demo. Left: pricing. Right: orders. A payment with the wrong amount never becomes "paid".</sub></p>

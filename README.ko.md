@@ -13,7 +13,7 @@
 npx --allow-git=root github:wonseokjung/connect-ai-developer install-skill
 ```
 
-Claude Code, Codex, Antigravity, Cursor 채팅창에 이 한 줄 붙여 넣고 설치해 달라고 하세요. 그다음에 새 채팅에서 이렇게 말해 보시면 돼요. "토스 테스트 결제 붙은 작은 서비스 하나 만들어 줘." Node.js 20 이상만 있으면 돼요. 기본 서비스는 따로 설치할 게 없어요. 클라우드 DB나 파일 저장소를 고르면 그거에 필요한 것만 버전 맞춰서 넣어 드려요. 결제사 테스트 키, GitHub, 배포 계정은 쓸 때 여러분들 걸로 연결하시면 돼요.
+Claude Code, Codex, Antigravity, Cursor 채팅창에 이 한 줄 붙여 넣고 설치해 달라고 하세요. 그다음에 새 채팅에서 이렇게 말해 보시면 돼요. "토스 테스트 결제 붙은 작은 서비스 하나 만들어 줘." Node.js 20 이상이랑 [Git](https://git-scm.com)만 있으면 돼요. 기본 서비스는 따로 설치할 게 없어요. 클라우드 DB나 파일 저장소를 고르면 그거에 필요한 것만 버전 맞춰서 넣어 드려요. 결제사 테스트 키, GitHub, 배포 계정은 쓸 때 여러분들 걸로 연결하시면 돼요.
 
 <p align="center"><img src="docs/shots/service.jpg" width="100%" alt="만들어진 서비스의 가격 페이지와 내 계정 화면"></p>
 <p align="center"><sub>데모로 만든 서비스예요. 왼쪽이 가격 페이지, 오른쪽이 주문 내역. 금액이 안 맞는 결제는 결제 완료로 안 넘어가요.</sub></p>
