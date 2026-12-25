@@ -51,9 +51,11 @@ export function makeAuth(store, {secure = false} = {}) {
       const who = String(email || '').trim().toLowerCase(), key = sha(`${ip} ${who}`);
       const t = tries.get(key) || {n: 0, until: 0};
       if (t.until > Date.now()) throw new Error('잠시 뒤에 다시 해 주세요');
+      // counted before the password check, so many tries at the same moment do not slip past
+      tries.set(key, t); if (tries.size > 10000) tries.delete(tries.keys().next().value);
+      if (++t.n > 5) { t.until = Date.now() + 60000; t.n = 0; throw new Error('잠시 뒤에 다시 해 주세요'); }
       const [user] = await store.find('users', 'email', who);
       if (!user || !checkPassword(password, user.password)) {
-        t.n++; if (t.n >= 5) { t.until = Date.now() + 60000; t.n = 0; } tries.set(key, t); if (tries.size > 10000) tries.delete(tries.keys().next().value);
         throw new Error('이메일이나 비밀번호가 맞지 않아요');
       }
       tries.delete(key);

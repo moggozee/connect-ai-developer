@@ -83,9 +83,12 @@ test('five wrong passwords stop that account for a minute, not everyone behind t
   const s = await service(); const good = s.person(), bad = s.person();
   await good.form('/signup', {email: 'good@example.com', ...PW});
   await good.form('/signup', {email: 'other@example.com', ...PW});
+  await good.form('/signup', {email: 'third@example.com', ...PW});
+  const many = await Promise.all(Array.from({length: 9}, () => s.person().form('/login', {email: 'other@example.com', password: 'wrong'})));
+  assert.ok(many.filter((r) => /잠시 뒤에/.test(r.loc)).length >= 3, 'tries at the same moment are counted too');
   for (let i = 0; i < 5; i++) await bad.form('/login', {email: 'good@example.com', password: 'wrong'});
   assert.match((await bad.form('/login', {email: 'GOOD@example.com ', ...PW})).loc, /잠시 뒤에/);
-  assert.equal((await s.person().form('/login', {email: 'other@example.com', ...PW})).loc, '/dashboard');
+  assert.equal((await s.person().form('/login', {email: 'third@example.com', ...PW})).loc, '/dashboard');
 });
 
 test('deployed: nobody can sign up as the admin address, and the pay button stays on the site', async () => {
@@ -103,10 +106,12 @@ test('deployed: nobody can sign up as the admin address, and the pay button stay
 test('deploy cloudrun sends every setting the service refuses to start without', () => {
   const d = path.join(tmp('run'), 'shop'); newService(d, {payments: ['mock', 'polar', 'portone']});
   const f = path.join(d, '.env');
-  fs.appendFileSync(f, '\nPOLAR_PRODUCT_ID=prod_1\nPOLAR_PRODUCT_ID_PRO=prod_2\nPORTONE_STORE_ID=store-1\nPORTONE_TEST=1\nPUBLIC_URL=https://shop.example.com\nADMIN_EMAILS=boss@example.com\n');
+  fs.appendFileSync(f, '\nPOLAR_PRODUCT_ID=prod_1\nPOLAR_PRODUCT_ID_PRO=prod_2\nPORTONE_STORE_ID=store-1\nPORTONE_TEST=1\nLEMONSQUEEZY_VARIANT_ID_PRO=9\nLOGINS=google\nPUBLIC_URL=https://shop.example.com\nADMIN_EMAILS=boss@example.com\n');
   const p = planDeploy(d, 'cloudrun', {prod: true});
-  const c = p.commands[0], sent = c[c.indexOf('--update-env-vars') + 1].split(',').map((x) => x.split('=')[0]);
-  for (const k of ['POLAR_PRODUCT_ID', 'POLAR_PRODUCT_ID_PRO', 'PORTONE_STORE_ID', 'PORTONE_TEST', 'PUBLIC_URL']) assert.ok(sent.includes(k), k);
+  const c = p.commands[0], vars = c[c.indexOf('--update-env-vars') + 1];
+  assert.ok(vars.startsWith('^@@^') && vars.includes('@@PAYMENTS=mock,polar,portone@@'), vars); // a comma inside a value
+  const sent = vars.slice(4).split('@@').map((x) => x.split('=')[0]);
+  for (const k of ['POLAR_PRODUCT_ID', 'POLAR_PRODUCT_ID_PRO', 'PORTONE_STORE_ID', 'PORTONE_TEST', 'PUBLIC_URL', 'LEMONSQUEEZY_VARIANT_ID_PRO', 'LOGINS']) assert.ok(sent.includes(k), k);
   assert.ok(!sent.some((k) => /SECRET|TOKEN|ADMIN/.test(k)));
   assert.ok(p.lines.some((l) => /ADMIN_EMAILS/.test(l)));
 });
