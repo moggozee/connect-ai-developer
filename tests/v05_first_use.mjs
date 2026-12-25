@@ -14,6 +14,7 @@ const tmp = (n) => fs.mkdtempSync(path.join(os.tmpdir(), `caidev v05 ${n} 한글
 const {startServer} = await import('../templates/service/server.mjs');
 const {newService} = await import('../lib/scaffold.mjs');
 const {planDeploy} = await import('../lib/deploy.mjs');
+const {KV, FILE_LIBS} = await import('../templates/service/lib/adapters.mjs');
 
 test('every command we print or write down fetches our GitHub repository, also with npm 12 (never an npm name nobody owns)', () => {
   const files = ['README.md', 'README.ko.md', 'docs/index.html', 'skill/SKILL.md', ...fs.readdirSync(path.join(KIT, 'skill', 'references')).map((f) => 'skill/references/' + f)];
@@ -142,6 +143,42 @@ test('the limit per address counts wrong passwords only, and opens again after a
     t += 61000;
     await auth.logIn('a@example.com', PW.password, '1.1.1.1');
   } finally { Date.now = now; }
+});
+
+// the deploy plan of a service with these .env lines: the values and the secret names Cloud Run would get
+const cloudrun = (extra) => {
+  const d = path.join(tmp('run'), 'shop'); newService(d, {payments: ['mock']});
+  const f = path.join(d, '.env');
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').split('\n').filter((l) => !Object.keys(extra).includes(l.split('=')[0])).join('\n') + '\n' + Object.entries(extra).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
+  const p = planDeploy(d, 'cloudrun', {prod: true}), c = p.commands[0], arg = (n) => (c.includes(n) ? c[c.indexOf(n) + 1] : '');
+  const v = arg('--update-env-vars');
+  return {lines: p.lines, vars: Object.fromEntries((v.startsWith('^@@^') ? v.slice(4).split('@@') : v.split(',')).map((x) => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)])), secrets: arg('--update-secrets').split(',').map((x) => x.split('=')[0])};
+};
+
+test('deploy cloudrun never sends an address of this computer, and says so', () => {
+  for (const u of ['http://localhost:3000', 'http://127.0.0.1:3000', 'https://localhost:3000', 'http://shop.example.com', '']) {
+    const p = cloudrun({PUBLIC_URL: u});
+    assert.ok(!('PUBLIC_URL' in p.vars), u); assert.ok(p.lines.some((l) => /PUBLIC_URL/.test(l) && /https/.test(l)), u);
+  }
+  const ok = cloudrun({PUBLIC_URL: 'https://shop.example.com'});
+  assert.equal(ok.vars.PUBLIC_URL, 'https://shop.example.com'); assert.ok(!ok.lines.some((l) => /PUBLIC_URL/.test(l)));
+  const sb = cloudrun({DB: 'supabase', SUPABASE_URL: 'http://127.0.0.1:54321', SUPABASE_SERVICE_ROLE_KEY: 'x'}); // what setup writes for local Supabase
+  assert.ok(!('SUPABASE_URL' in sb.vars)); assert.ok(sb.lines.some((l) => /not sent/.test(l) && /SUPABASE_URL/.test(l)));
+});
+
+test('deploy cloudrun: with every store you can pick, the service gets all it needs to start', () => {
+  const picks = [...Object.entries(KV).map(([k, x]) => [{DB: 'kv', KV_DRIVER: k}, x.need]), ...Object.entries(FILE_LIBS).map(([k, x]) => [{FILES: k}, x.need])];
+  for (const [pick, need] of picks) {
+    const p = cloudrun({...pick, ...Object.fromEntries(need.map((k) => [k, 'https://x.example.com/v']))});
+    for (const k of need) assert.ok(k in p.vars !== p.secrets.includes(k), `${JSON.stringify(pick)} ${k}`);
+  }
+  assert.ok(!('HEADLINE' in cloudrun({}).vars)); // still the starter's sample sentence
+  const redis = cloudrun({DB: 'kv', KV_DRIVER: 'redis', REDIS_URL: 'redis://u:hunter2@h.example.com'});
+  assert.ok(redis.secrets.includes('REDIS_URL') && !JSON.stringify(redis).includes('hunter2')); // it carries the password
+  const all = {SUPABASE_BUCKET: 'b', AZURE_BLOB_CONTAINER: 'c', AZURE_TABLE: 't', COSMOS_DATABASE: 'd', MONGODB_DB: 'm', S3_PATH_STYLE: '0', PAYPAL_WEBHOOK_ID: 'WH', HEADLINE: '우리 가게, 첫 문장', SUBLINE: 'y', APP_NAME: 'A=B 가게'};
+  const p = cloudrun({...all, MY_OWN_SETTING: 'hunter3'});
+  assert.deepEqual(Object.fromEntries(Object.keys(all).map((k) => [k, p.vars[k]])), all);
+  assert.ok(p.lines.some((l) => /not sent/.test(l) && /MY_OWN_SETTING/.test(l))); assert.ok(!JSON.stringify(p).includes('hunter3'));
 });
 
 test('deploy cloudrun sends every setting the service refuses to start without', () => {
